@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>轮班排班表</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
+body{padding:12px;background:#f5f7fa}
+button{padding:8px 12px;border:none;border-radius:6px;background:#27ae60;color:#fff;font-size:14px;cursor:pointer;margin:4px}
+button.secondary{background:#888}
+.container{max-width:100%}
+.panel{background:#fff;padding:14px;border-radius:10px;margin-bottom:12px;box-shadow:0 1px 4px #0002}
+.flex-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid #ddd;border-radius:8px}
+table{border-collapse:collapse;min-width:800px;width:max-content}
+th,td{border:1px solid #ddd;padding:10px;text-align:center;min-width:52px}
+th:first-child, td:first-child{
+  position:sticky;
+  left:0;
+  background:#fff;
+  z-index:2;
+  min-width:70px;
+}
+th{background:#f0f9f4}
+.on{background:#d6f5dd;color:#086b2b}
+.off{background:#f8f8f8;color:#555}
+.leave{background:#ffdddd;color:#922}
+.ctrl-area{margin-bottom:10px}
+textarea{width:100%;padding:10px;border:1px solid #ccc;border-radius:6px;font-size:14px}
+.info{color:#444;font-size:14px;margin:6px 0}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="panel ctrl-area">
+    <h3>轮班规则设置</h3>
+    <div class="info">规则：5天一轮，每天休两人：1,2 → 3,4 →5,1 →2,3 →4,5</div>
+    <div class="flex-row">
+      <button id="setRuleBtn">使用预设5人轮休规则</button>
+      <button id="exportBtn">导出排班（复制）</button>
+      <button class="secondary" id="clearBtn">重置</button>
+    </div>
+    <div class="info">起始日期：<input type="date" id="startDate"></div>
+  </div>
+
+  <div class="panel">
+    <div class="table-wrap">
+      <table id="scheduleTable">
+        <thead><tr><th>员工</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = "schedule_data_v1";
+const empIds = [1,2,3,4,5];
+// 5天一轮：每一天休息的人员列表
+const restCycle = [
+  [1,2],
+  [3,4],
+  [5,1],
+  [2,3],
+  [4,5]
+];
+
+let state = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {
+  startDate: null,
+  customLeave: {} // { "emp-day": true } 请假标记
+};
+
+const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
+
+function saveState(){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function getDayInfo(baseDate, offset){
+  const d = new Date(baseDate);
+  d.setDate(d.getDate() + offset);
+  const cycleIdx = offset % restCycle.length;
+  const restList = restCycle[cycleIdx];
+  return {
+    date: d,
+    rest: restList
+  };
+}
+
+function render(){
+  const startStr = state.startDate;
+  if(!startStr){
+    $("#scheduleTable tbody").innerHTML = "";
+    $("#scheduleTable thead tr").innerHTML = `<th>员工</th>`;
+    return;
+  }
+  const base = new Date(startStr);
+  // 生成接下来 40 天
+  const dayCount = 40;
+  const days = [];
+  for(let i=0;i<dayCount;i++) days.push(getDayInfo(base,i));
+
+  // 表头
+  let headHtml = `<th>员工</th>`;
+  days.forEach(day=>{
+    const y = day.date.getFullYear();
+    const m = day.date.getMonth()+1;
+    const d = day.date.getDate();
+    headHtml += `<th>${m}/${d}</th>`;
+  })
+  $("#scheduleTable thead tr").innerHTML = headHtml;
+
+  // 行：每个员工
+  let bodyHtml = "";
+  empIds.forEach(emp=>{
+    bodyHtml += `<tr><td>${emp}号</td>`;
+    days.forEach((day, di)=>{
+      const key = `${emp}-${di}`;
+      const isLeave = state.customLeave[key];
+      const isRest = day.rest.includes(emp);
+      let cls, text;
+      if(isLeave){ cls="leave"; text="假"; }
+      else if(isRest){ cls="off"; text="休"; }
+      else { cls="on"; text="上"; }
+      bodyHtml += `<td class="${cls}" data-emp="${emp}" data-day="${di}">${text}</td>`;
+    })
+    bodyHtml += `</tr>`;
+  })
+  $("#scheduleTable tbody").innerHTML = bodyHtml;
+}
+
+$("#setRuleBtn").onclick = ()=>{
+  const today = new Date().toISOString().split('T')[0];
+  $("#startDate").value = today;
+  state.startDate = today;
+  saveState();
+  render();
+}
+$("#startDate").onchange = ()=>{
+  state.startDate = $("#startDate").value;
+  saveState();
+  render();
+}
+$("#clearBtn").onclick = ()=>{
+  localStorage.removeItem(STORAGE_KEY);
+  state = { startDate: null, customLeave: {} };
+  render();
+}
+$("#exportBtn").onclick = ()=>{
+  const startStr = state.startDate;
+  if(!startStr){ alert("请先设置起始日期"); return; }
+  const base = new Date(startStr);
+  const dayCount = 40;
+  let text = "员工,";
+  for(let i=0;i<dayCount;i++){
+    const d = new Date(base); d.setDate(d.getDate()+i);
+    text += `${d.getMonth()+1}/${d.getDate()},`;
+  }
+  text += "\n";
+  for(const emp of empIds){
+    text += `${emp}号,`;
+    for(let i=0;i<dayCount;i++){
+      const day = getDayInfo(base,i);
+      const k = `${emp}-${i}`;
+      if(state.customLeave[k]) text += "假,";
+      else if(day.rest.includes(emp)) text += "休,";
+      else text += "上,";
+    }
+    text += "\n";
+  }
+  navigator.clipboard.writeText(text).then(()=>alert("排班表格文本已复制！粘贴到表格即可"));
+}
+// 点击格子可以标记请假（切换）
+$("#scheduleTable tbody").addEventListener("click", e=>{
+  const td = e.target.closest("td");
+  if(!td || !td.dataset.emp) return;
+  const emp = Number(td.dataset.emp);
+  const di = Number(td.dataset.day);
+  const key = `${emp}-${di}`;
+  state.customLeave[key] = !state.customLeave[key];
+  saveState();
+  render();
+})
+
+render();
+</script>
+</body>
+</html>
